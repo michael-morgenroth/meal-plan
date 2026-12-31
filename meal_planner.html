@@ -1,0 +1,151 @@
+<!doctype html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Meal planner</title><style>
+:root{color-scheme:light dark;--bg:#f3f6f2;--card:#fff;--ink:#17251b;--mute:#566359;--line:#cdd8ce;--leaf:#2f6b3a;--on:#fff;--bad:#9b1d4a}
+@media(prefers-color-scheme:dark){:root{--bg:#111a14;--card:#19241c;--ink:#e7eee8;--mute:#a3b2a7;--line:#324237;--leaf:#8fcf8a;--on:#10200f;--bad:#ff9ab8}}
+body{margin:0;background:var(--bg);color:var(--ink);font:16px/1.5 -apple-system,system-ui,sans-serif}
+main{max-width:40rem;margin:auto;padding:1rem}h1,h2{font-family:"Iowan Old Style",Georgia,serif}h1{font-size:2rem;margin:.5rem 0}
+h2{border-top:2px solid var(--line);padding-top:1rem}
+input:not([type=checkbox]){box-sizing:border-box;width:100%;font:inherit;padding:.6rem;margin:.2rem 0;border:1px solid var(--line);border-radius:6px;background:var(--card);color:var(--ink)}
+label.c{display:flex;gap:.5rem;align-items:baseline;padding:.3rem 0}.grid{display:grid;grid-template-columns:repeat(auto-fit,minmax(9rem,1fr))}
+button{font:inherit;font-weight:600;padding:.6rem 1.1rem;border:0;border-radius:6px;background:var(--leaf);color:var(--on)}button:disabled{opacity:.5}
+a{color:var(--leaf);overflow-wrap:anywhere}small{color:var(--mute)}article{background:var(--card);border:1px solid var(--line);border-radius:8px;padding:.8rem;margin:.6rem 0}
+article h3{margin:0}#msg{color:var(--bad);font-weight:600;white-space:pre-line}
+</style></head><body><main>
+<h1>Meal planner</h1>
+<label>Tavily API key (<a href="https://app.tavily.com" target="_blank" rel="noopener">get a free one</a>)<input id="key" type="password" autocomplete="off"></label>
+<h2>Ingredients</h2><div id="ings"></div>
+<h2>Criteria</h2><div id="boxes" class="grid"></div>
+<label>Other rules<input id="typed" placeholder="no mushrooms, sesame free"></label>
+<p><small>Filtering matches words and can miss things. For allergies, check the original recipe and product labels.</small></p>
+<button id="go">Find recipes</button><p id="msg" role="alert"></p>
+<div id="results"></div><div id="list"></div>
+</main><script>
+const NUTS="nut,almond,walnut,pecan,cashew,pistachio,hazelnut,macadamia,peanut,praline,marzipan,pesto,nutella,frangipane";
+const MEAT="meat,chicken,beef,pork,lamb,turkey,duck,veal,venison,bacon,ham,sausage,chorizo,salami,pepperoni,prosciutto,pancetta,lard,suet,gelatin,gelatine,fish,salmon,tuna,cod,anchovy,anchovies,sardine,shrimp,prawn,crab,lobster,mussel,clam,oyster,scallop,squid,worcestershire";
+const DAIRY="dairy,milk,butter,buttermilk,cheese,cream,yogurt,yoghurt,ghee,whey,parmesan,mozzarella,cheddar,feta,ricotta,mascarpone,paneer,halloumi,custard,pesto";
+const EGG="egg,mayonnaise,mayo,meringue,aioli";
+const GLUTEN="gluten,wheat,flour,barley,rye,bread,breadcrumb,panko,pasta,spaghetti,noodle,couscous,bulgur,semolina,farro,spelt,seitan,soy sauce,beer,tortilla,pita,cracker,pastry,oat,orzo,macaroni,penne,linguine,fettuccine,lasagne,lasagna";
+const PLANT="(vegan|plant[- ]based|meatless|vegetarian) \\w+";
+const DX="(coconut|almond|soy|oat|rice|cashew) (milk|cream|yogurt|yoghurt|butter)|peanut butter|cocoa butter|cream of tartar|butter ?beans?|(dairy[- ]free|vegan|plant[- ]based) \\w+";
+const RULES={"gluten free":[[GLUTEN,"gluten[- ]free( \\w+){1,2}|(rice|almond|coconut|chickpea|corn) (flour|noodles?|tortillas?)"]],
+"vegetarian":[[MEAT,PLANT+"|oyster mushrooms?"]],
+"vegan":[[MEAT,PLANT+"|oyster mushrooms?"],[DAIRY,DX],[EGG,"(vegan|egg[- ]free) \\w+"],["honey",""]],
+"dairy free":[[DAIRY,DX]],"egg free":[[EGG,"(vegan|egg[- ]free) \\w+"]],
+"nut free":[[NUTS,"nut[- ]free \\w+"]],"not fried":[]};
+const ALIAS={gluten:"gluten free",meat:"vegetarian",dairy:"dairy free",egg:"egg free",eggs:"egg free",nut:"nut free",nuts:"nut free"};
+
+const rx=t=>{t=t.replace(/oes$/,"o").replace(/ies$/,"y").replace(/([^s])s$/,"$1");
+ return new RegExp("\\b"+(t.endsWith("y")?t.slice(0,-1)+"(y|ies)":t+"(e?s)?")+"\\b","i")};
+const has=(text,term)=>rx(term).test(text);
+const fried=t=>/\b(fry|fried|fries|frying)\b/i.test(t.replace(/air[- ]?fr(y|ied|yer|ying)\w*/gi,""));
+function breaks(line,rule){
+ if(rule.term)return has(line,rule.term);
+ if(rule.name==="not fried")return fried(line);
+ return RULES[rule.name].some(([words,ok])=>{const s=ok?line.replace(new RegExp(ok,"gi"),""):line;return words.split(",").some(w=>has(s,w))});
+}
+function parseTyped(text){
+ const rules=[],bad=[];
+ for(const part of text.toLowerCase().split(/[,;\n]/).map(s=>s.trim().replace(/\.$/,"")).filter(Boolean)){
+  if(RULES[part]){rules.push({name:part});continue}
+  const m=part.match(/^(?:no|without) (.+)$/)||part.match(/^(.+?)[ -]free$/);
+  const terms=m?m[1].split(/ (?:and|or) /):[];
+  if(!terms.length||terms.some(t=>!/^[a-z]+( [a-z]+){0,2}$/.test(t)||/\b(no|too|more|less|than|added|low|high|much|very|deep)\b/.test(t)))bad.push(part);
+  else terms.forEach(t=>rules.push(ALIAS[t]?{name:ALIAS[t]}:t==="fried"?{name:"not fried"}:{name:"no "+t,term:t}));
+ }
+ return{rules,bad};
+}
+const conflicts=(ings,rules)=>ings.flatMap(i=>rules.filter(r=>breaks(i,r)).map(r=>`"${i}" conflicts with "${r.name}".`));
+
+function readRecipe(raw){
+ const lines=raw.split("\n").map(s=>s.trim()).filter(Boolean);
+ const head=(l,w)=>new RegExp("^[#*_\\s]*("+w+")\\b.{0,30}$","i").test(l);
+ let best=null;
+ lines.forEach((l,i)=>{
+  if(!head(l,"ingredients"))return;
+  const end=lines.findIndex((x,j)=>j>i&&head(x,"instructions|directions|method|preparation|steps|how to make"));
+  if(end<0||end-i>80)return;
+  const block=lines.slice(i+1,end),mark=/^([-*•▢☐]\s*(\[ ?\]\s*)?)+/;
+  let items=block.filter(x=>mark.test(x));
+  if(!items.length)items=block.filter(x=>!x.startsWith("#")&&x.length<120);
+  items=items.map(x=>x.replace(mark,"").replace(/\[([^\]]*)\]\([^)]*\)/g,"$1").replace(/\*\*/g,"").trim()).filter(Boolean);
+  if(items.length>1&&(!best||items.length>best.items.length))best={items,method:lines.slice(end,end+40).join(" ")};
+ });
+ if(!best)return null;
+ const time=raw.match(/(?:total|cook|ready in)(?: time)?[\s:*|]{0,8}(\d+\s*(?:hours?|hrs?|minutes?|mins?)(?:\s*\d+\s*(?:minutes?|mins?))?)/i);
+ const serv=raw.match(/(?:servings|serves|yield)[\s:*|]{0,8}(\d+)/i);
+ return{...best,time:time?time[1]:"not found",servings:serv?serv[1]:"not found"};
+}
+function rank(found,pages,ings,rules){
+ const out=[];
+ for(const p of pages){
+  const src=found.find(f=>f.url===p.url);
+  if(!src||!/^https?:\/\//i.test(p.url))continue;
+  const r=readRecipe(p.raw_content||"");
+  if(!r)continue;
+  const all=[src.title,...r.items];
+  if(rules.some(rule=>all.some(l=>breaks(l,rule))||(rule.name==="not fried"&&fried(r.method))))continue;
+  const missing=ings.filter(i=>!r.items.some(l=>has(l,i)));
+  if(missing.length<ings.length)out.push({...r,title:src.title,url:p.url,missing});
+ }
+ return out.sort((a,b)=>a.missing.length-b.missing.length).slice(0,5);
+}
+async function api(path,key,body){
+ let res;
+ try{res=await fetch("https://api.tavily.com/"+path,{method:"POST",headers:{"Content-Type":"application/json",Authorization:"Bearer "+key},body:JSON.stringify(body)})}
+ catch(e){throw Error("Search failed: could not reach Tavily. Check your connection or content blockers. Safari may also be blocking requests from a local file.")}
+ if(res.status===401||res.status===403)throw Error("Bad API key. Copy it again from app.tavily.com.");
+ if([429,432,433].includes(res.status))throw Error("Search failed: Tavily rate or monthly credit limit reached.");
+ if(!res.ok)throw Error(`Search failed: Tavily returned error ${res.status}. Try again.`);
+ return res.json().catch(()=>{throw Error("Search failed: unreadable reply from Tavily.")});
+}
+
+const $=id=>document.getElementById(id);
+const el=(tag,text,props)=>Object.assign(document.createElement(tag),{textContent:text||""},props);
+const check=(text,checked)=>{const l=el("label","",{className:"c"}),b=el("input","",{type:"checkbox",checked});l.append(b,el("span",text));return l};
+for(let i=1;i<=5;i++)$("ings").append(el("input","",{className:"ing",placeholder:"Ingredient "+i+(i>1?" (optional)":""),ariaLabel:"Ingredient "+i}));
+Object.keys(RULES).forEach(n=>{const l=check(n,false);l.firstChild.value=n;$("boxes").append(l)});
+try{$("key").value=sessionStorage.getItem("tavily")||""}catch(e){}
+
+function showList(r,ings){
+ const box=$("list");box.replaceChildren(el("h2","Shopping list: "+r.title),el("a","Original recipe",{href:r.url,target:"_blank",rel:"noopener"}));
+ r.items.forEach(t=>box.append(check(t,!ings.some(i=>has(t,i)))));
+ const btn=el("button","Copy list"),note=el("small","");
+ btn.onclick=async()=>{
+  const text=[...box.querySelectorAll("label")].filter(l=>l.firstChild.checked).map(l=>l.textContent).join("\n");
+  if(!text){note.textContent=" Nothing is checked.";return}
+  try{await navigator.clipboard.writeText(text);note.textContent=" Copied."}
+  catch(e){const a=el("textarea","",{value:text,rows:8,style:"width:100%"});box.append(a);a.select();note.textContent=" Copy the selected text below."}
+ };
+ box.append(btn,note);box.scrollIntoView();
+}
+$("go").onclick=async()=>{
+ const say=t=>$("msg").textContent=t;
+ $("results").replaceChildren();$("list").replaceChildren();say("");
+ const ings=[...document.querySelectorAll(".ing")].map(i=>i.value.trim().toLowerCase()).filter(Boolean);
+ if(!ings.length)return say("Enter at least one ingredient.");
+ const {rules,bad}=parseTyped($("typed").value);
+ if(bad.length)return say(`Couldn't understand: "${bad.join('", "')}". Write rules like "no mushrooms" or "sesame free", separated by commas.`);
+ document.querySelectorAll("#boxes input:checked").forEach(b=>rules.push({name:b.value}));
+ const clash=[...new Set(conflicts(ings,rules))];
+ if(clash.length)return say(clash.join("\n"));
+ const key=$("key").value.trim();
+ if(!key)return say("Bad API key: enter your Tavily key.");
+ $("go").disabled=true;$("go").textContent="Searching…";
+ try{
+  const found=(await api("search",key,{query:`recipe with ${ings.join(", ")} ${rules.map(r=>r.name).join(" ")}`.slice(0,390),max_results:20})).results||[];
+  try{sessionStorage.setItem("tavily",key)}catch(e){}
+  if(!found.length)return say("No matching recipes. Try fewer ingredients.");
+  const pages=(await api("extract",key,{urls:found.map(f=>f.url),format:"markdown"})).results||[];
+  if(!pages.length)return say("Search failed: none of the recipe pages could be read. Try again.");
+  const best=rank(found,pages,ings,rules);
+  if(!best.length)return say("No matching recipes. Every page either broke a rule, had none of your ingredients, or had no readable ingredient list.");
+  $("results").append(el("h2","Recipes"));
+  best.forEach(r=>{
+   const a=el("article"),b=el("button","Make shopping list");b.onclick=()=>showList(r,ings);
+   a.append(el("h3",r.title),el("p",`Time: ${r.time}. Servings: ${r.servings}.`),el("p",r.missing.length?"Missing: "+r.missing.join(", "):"Has all your ingredients"),el("a",r.url,{href:r.url,target:"_blank",rel:"noopener"}),el("p"),b);
+   $("results").append(a);
+  });
+ }catch(e){say(e.message)}
+ finally{$("go").disabled=false;$("go").textContent="Find recipes"}
+};
+</script></body></html>
