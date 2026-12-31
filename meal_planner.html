@@ -11,13 +11,14 @@ button{font:inherit;font-weight:600;padding:.6rem 1.1rem;border:0;border-radius:
 a{color:var(--leaf);overflow-wrap:anywhere}small{color:var(--mute)}article{background:var(--card);border:1px solid var(--line);border-radius:8px;padding:.8rem;margin:.6rem 0}
 article h3{margin:0}#msg{color:var(--bad);font-weight:600;white-space:pre-line}
 </style></head><body><main>
-<h1>Meal planner</h1>
-<label>Tavily API key (<a href="https://app.tavily.com" target="_blank" rel="noopener">get a free one</a>)<input id="key" type="password" autocomplete="off"></label>
-<h2>Ingredients</h2><div id="ings"></div>
-<h2>Criteria</h2><div id="boxes" class="grid"></div>
-<label>Other rules<input id="typed" placeholder="no mushrooms, sesame free"></label>
-<p><small>Filtering matches words and can miss things. For allergies, check the original recipe and product labels.</small></p>
-<button id="go">Find recipes</button><p id="msg" role="alert"></p>
+<select id="lang" aria-label="Language / Sprache / Idioma"><option value="en">English</option><option value="de">Deutsch</option><option value="pt">Português</option></select>
+<h1 data-t="title">Meal planner</h1>
+<label><span data-t="key">Tavily API key</span> (<a href="https://app.tavily.com" target="_blank" rel="noopener" data-t="get">get a free one</a>)<input id="key" type="password" autocomplete="off"></label>
+<h2 data-t="ings">Ingredients</h2><div id="ings"></div>
+<h2 data-t="crit">Criteria</h2><div id="boxes" class="grid"></div>
+<label><span data-t="other">Other rules or dish type</span><input id="typed"></label>
+<p><small data-t="warn">Filtering matches words and can miss things. For allergies, check the original recipe and product labels.</small></p>
+<button id="go" data-t="find">Find recipes</button><p id="msg" role="alert"></p>
 <div id="results"></div><div id="list"></div>
 </main><script>
 const NUTS="nut,almond,walnut,pecan,cashew,pistachio,hazelnut,macadamia,peanut,praline,marzipan,pesto,nutella,frangipane";
@@ -34,35 +35,58 @@ const RULES={"gluten free":[[GLUTEN,"gluten[- ]free( \\w+){1,2}|(rice|almond|coc
 "nut free":[[NUTS,"nut[- ]free \\w+"]],"not fried":[]};
 const ALIAS={gluten:"gluten free",meat:"vegetarian",dairy:"dairy free",egg:"egg free",eggs:"egg free",nut:"nut free",nuts:"nut free"};
 
-const rx=t=>{t=t.replace(/oes$/,"o").replace(/ies$/,"y").replace(/([^s])s$/,"$1");
- return new RegExp("\\b"+(t.endsWith("y")?t.slice(0,-1)+"(y|ies)":t+"(e?s)?")+"\\b","i")};
-const has=(text,term)=>rx(term).test(text);
-const fried=t=>/\b(fry|fried|fries|frying)\b/i.test(t.replace(/air[- ]?fr(y|ied|yer|ying)\w*/gi,""));
+const norm=s=>s.toLowerCase().normalize("NFD").replace(/[\u0300-\u036f]/g,"").replace(/ß/g,"ss");
+let L="en";
+const rx=t=>{t=norm(t);
+ if(L==="de"){const s=t.length>4?t.replace(/(en|n|e|s)$/,""):t;return new RegExp(s.length<4?"\\b"+s+"(er|e|n)?\\b":s)}
+ if(L==="pt")return new RegExp("\\b"+t.replace(/(oes|aes|ao)$/,"(ao|oes|aes)").replace(/s$/,"")+"s?\\b");
+ t=t.replace(/oes$/,"o").replace(/ies$/,"y").replace(/([^s])s$/,"$1");
+ return new RegExp("\\b"+(t.endsWith("y")?t.slice(0,-1)+"(y|ies)":t+"(e?s)?")+"\\b")};
+const has=(text,term)=>rx(term).test(norm(text));
+const fried=t=>/\b(fry|fried|fries|frying|frit[oa]s?|fritar|fritem?|fritura)\b|frittier|gebraten|braten/.test(norm(t).replace(/air[- ]?fr(y|ied|yer|ying)\w*|heissluftfritt?euse/g,""));
+// German and Portuguese words: [pattern, allowed phrases]
+const MORE=new Map([
+ [MEAT,["fleisch|hahnchen|huhn|rind|schwein|speck|schinken|wurst|lamm|pute|truthahn|\\benten?(brust|keule)?\\b|fisch|lachs|garnele|muschel|sardelle|gelatine|\\b(carne|frango|galinha|porco|vaca|borrego|cordeiro|peru|pato|vitela|presunto|fiambre|toucinho|linguica|chourico|salsicha|peixe|salmao|atum|bacalhau|anchova|sardinha|camarao|camaroes|lagosta|ameijoa|mexilh\\w+|lula|polvo|gelatina)s?\\b","fruchtfleisch|\\w*(vegan|vegetarisch)\\w* \\w+|\\w+ (vegan[oa]?|vegetal)"]],
+ [DAIRY,["milch|butter|kase|sahne|joghurt|quark|rahm|\\b(leite|manteiga|queijo|nata|natas|iogurte|requeijao|parmesao|mucarela|mussarela)s?\\b","(kokos|hafer|mandel|soja|reis)(milch|sahne|joghurt|butter)|erdnussbutter|vegan\\w* \\w+|(leite|manteiga) (de )?(coco|amendoa|soja|aveia|arroz|caju|amendoim|cacau)|\\w+ (vegan[oa]?|vegetal)"]],
+ [EGG,["\\bei\\b|\\beier\\w*|eigelb|eiweiss|huhnerei|vollei|\\b(ovo|gema|clara|maionese)s?\\b","vegan\\w* \\w+|\\w+ vegan[oa]?"]],
+ [GLUTEN,["mehl|weizen|nudel|brot|gerste|roggen|dinkel|hafer|griess|sojasauce|sojasosse|\\bbier\\b|\\b(trigo|farinha|pao|paes|massa|macarrao|esparguete|cevada|centeio|aveia|cerveja|semola|cuscuz)s?\\b|molho de soja","(reis|mais|mandel|kartoffel|kichererbsen|kokos)mehl|buchweizen\\w*|reisnudeln|glasnudeln|glutenfrei\\w* \\w+|(farinha|massa) de (arroz|milho|mandioca|amendoa|coco)( sem gluten)?|\\w+( de soja)? sem gluten"]],
+ [NUTS,["nuss|mandel|pistazie|\\b(noz|nozes|amendoa|amendoim|amendoins|caju|avela|pistache|pistacio|castanha)s?\\b","muskatnuss|kokosnuss|noz[- ]moscada"]],
+ ["honey",["honig|\\bmel\\b",""]]]);
+const DISH=["main course","main dish","starter","appetizer","side dish","dessert","soup","salad","breakfast","lunch","dinner","snack","stew","casserole","drink","hauptgericht","hauptspeise","vorspeise","beilage","nachtisch","nachspeise","suppe","salat","fruhstuck","mittagessen","abendessen","eintopf","auflauf","prato principal","entrada","acompanhamento","sobremesa","sopa","salada","pequeno-almoco","cafe da manha","almoco","jantar","lanche"];
 function breaks(line,rule){
+ if(rule.dish)return false;
  if(rule.term)return has(line,rule.term);
  if(rule.name==="not fried")return fried(line);
- return RULES[rule.name].some(([words,ok])=>{const s=ok?line.replace(new RegExp(ok,"gi"),""):line;return words.split(",").some(w=>has(s,w))});
+ return RULES[rule.name].some(([words,ok])=>{
+  const n=norm(line),[more,ok2]=MORE.get(words);
+  const en=ok?n.replace(new RegExp(ok,"g"),""):n, other=ok2?n.replace(new RegExp(ok2,"g"),""):n;
+  return words.split(",").some(w=>new RegExp("\\b"+w+"(e?s)?\\b").test(en))||new RegExp(more).test(other)});
 }
+Object.assign(ALIAS,{milk:"dairy free",glutenfrei:"gluten free",vegetarisch:"vegetarian",vegetariano:"vegetarian",vegetariana:"vegetarian",vegano:"vegan",vegana:"vegan",milchfrei:"dairy free",eifrei:"egg free",nussfrei:"nut free","nicht frittiert":"not fried","nicht gebraten":"not fried","nao frito":"not fried",fleisch:"vegetarian",carne:"vegetarian",milch:"dairy free",leite:"dairy free",lacticinios:"dairy free",laticinios:"dairy free",ei:"egg free",eier:"egg free",ovo:"egg free",ovos:"egg free",nusse:"nut free",nozes:"nut free",frittiertes:"not fried",fritura:"not fried",fritos:"not fried"});
 function parseTyped(text){
  const rules=[],bad=[];
- for(const part of text.toLowerCase().split(/[,;\n]/).map(s=>s.trim().replace(/\.$/,"")).filter(Boolean)){
+ for(const part of norm(text).split(/[,;\n]/).map(s=>s.trim().replace(/\.$/,"")).filter(Boolean)){
   if(RULES[part]){rules.push({name:part});continue}
-  const m=part.match(/^(?:no|without) (.+)$/)||part.match(/^(.+?)[ -]free$/);
-  const terms=m?m[1].split(/ (?:and|or) /):[];
-  if(!terms.length||terms.some(t=>!/^[a-z]+( [a-z]+){0,2}$/.test(t)||/\b(no|too|more|less|than|added|low|high|much|very|deep)\b/.test(t)))bad.push(part);
-  else terms.forEach(t=>rules.push(ALIAS[t]?{name:ALIAS[t]}:t==="fried"?{name:"not fried"}:{name:"no "+t,term:t}));
+  if(ALIAS[part]&&/veg|frei|frito|gebraten|frittiert/.test(part)){rules.push({name:ALIAS[part]});continue}
+  if(DISH.includes(part)){rules.push({name:part,dish:true});continue}
+  const m=part.match(/^(?:no|without|ohne|kein|keine|keinen|sem) (.+)$/)||part.match(/^(.+?)(?:[ -]free|-?frei)$/);
+  const terms=m?m[1].split(/ (?:and|or|und|oder|e|ou) /):[];
+  if(!terms.length||terms.some(t=>!/^[a-z]+( [a-z]+){0,2}$/.test(t)||/\b(no|too|more|less|than|added|low|high|much|very|deep|zu|viel|wenig|muito|pouco)\b/.test(t)))bad.push(part);
+  else terms.forEach(t=>rules.push(ALIAS[t]?{name:ALIAS[t]}:t==="fried"?{name:"not fried"}:{name:part,term:t}));
  }
  return{rules,bad};
 }
-const conflicts=(ings,rules)=>ings.flatMap(i=>rules.filter(r=>breaks(i,r)).map(r=>`"${i}" conflicts with "${r.name}".`));
-
+const conflicts=(ings,rules)=>ings.flatMap(i=>rules.filter(r=>breaks(i,r)).map(r=>tr("conflict",i,label(r.name))));
+const STOP=new Set("recipe recipes easy best quick simple homemade the a an with and for rezept rezepte einfach schnell schnelle bestes beste leckere leckerer mit und der die das receita receitas facil simples rapida rapido caseiro caseira de da do com e".split(" "));
+const words=t=>new Set(norm(t).split(/ [|–—-] |\|/)[0].split(/[^a-z0-9]+/).filter(w=>w&&!STOP.has(w)).map(w=>w.replace(/(es|s|n|e)$/,"")));
+const same=(a,b)=>{const x=words(a),y=words(b),n=[...x].filter(w=>y.has(w)).length;return n/(x.size+y.size-n||1)>=.75};
 function readRecipe(raw){
  const lines=raw.split("\n").map(s=>s.trim()).filter(Boolean);
- const head=(l,w)=>new RegExp("^[#*_\\s]*("+w+")\\b.{0,30}$","i").test(l);
+ const head=(l,w)=>new RegExp("^[#*_\\s]*("+w+")\\b.{0,30}$","i").test(norm(l));
  let best=null;
  lines.forEach((l,i)=>{
-  if(!head(l,"ingredients"))return;
-  const end=lines.findIndex((x,j)=>j>i&&head(x,"instructions|directions|method|preparation|steps|how to make"));
+  if(!head(l,"ingredients|zutaten|ingredientes"))return;
+  const end=lines.findIndex((x,j)=>j>i&&head(x,"instructions|directions|method|preparation|steps|how to make|zubereitung|anleitung|so geht|preparacao|preparo|modo de|instrucoes|como fazer"));
   if(end<0||end-i>80)return;
   const block=lines.slice(i+1,end),mark=/^([-*•▢☐]\s*(\[ ?\]\s*)?)+/;
   let items=block.filter(x=>mark.test(x));
@@ -71,9 +95,10 @@ function readRecipe(raw){
   if(items.length>1&&(!best||items.length>best.items.length))best={items,method:lines.slice(end,end+40).join(" ")};
  });
  if(!best)return null;
- const time=raw.match(/(?:total|cook|ready in)(?: time)?[\s:*|]{0,8}(\d+\s*(?:hours?|hrs?|minutes?|mins?)(?:\s*\d+\s*(?:minutes?|mins?))?)/i);
- const serv=raw.match(/(?:servings|serves|yield)[\s:*|]{0,8}(\d+)/i);
- return{...best,time:time?time[1]:"not found",servings:serv?serv[1]:"not found"};
+ const n=norm(raw);
+ const time=n.match(/(?:total|cook|ready in|gesamtzeit|zubereitungszeit|arbeitszeit|tempo total|tempo de preparo)(?: time)?[\s:*|]{0,8}(\d+\s*(?:hours?|hrs?|minutes?|mins?|minuten|stunden?|std|minutos|horas?)(?:\s*\d+\s*(?:minutes?|mins?|minuten|minutos))?)/);
+ const serv=n.match(/(?:servings|serves|yield|portionen|personen|porcoes|doses|rendimento)[\s:*|]{0,8}(\d+)/)||n.match(/(\d+) (?:portionen|personen|porcoes|doses|pessoas)/);
+ return{...best,time:time?time[1]:null,servings:serv?serv[1]:null};
 }
 function rank(found,pages,ings,rules){
  const out=[];
@@ -87,34 +112,45 @@ function rank(found,pages,ings,rules){
   const missing=ings.filter(i=>!r.items.some(l=>has(l,i)));
   if(missing.length<ings.length)out.push({...r,title:src.title,url:p.url,missing});
  }
- return out.sort((a,b)=>a.missing.length-b.missing.length).slice(0,5);
+ return out.sort((a,b)=>a.missing.length-b.missing.length).filter((r,i,all)=>!all.slice(0,i).some(o=>o.url===r.url||same(o.title,r.title))).slice(0,5);
 }
+const T={"title":["Meal planner","Essensplaner","Planeador de refeições"],"key":["Tavily API key","Tavily-API-Schlüssel","Chave API Tavily"],"get":["get a free one","kostenlos holen","obter grátis"],"ings":["Ingredients","Zutaten","Ingredientes"],"crit":["Criteria","Kriterien","Critérios"],"other":["Other rules or dish type","Weitere Regeln oder Gerichtart","Outras regras ou tipo de prato"],"ph":["main course, no mushrooms","Hauptgericht, ohne Pilze","prato principal, sem cogumelos"],"warn":["Filtering matches words and can miss things. For allergies, check the original recipe and product labels.","Der Filter vergleicht Wörter und kann etwas übersehen. Bei Allergien Originalrezept und Etiketten prüfen.","O filtro compara palavras e pode falhar. Em caso de alergias, verifique a receita original e os rótulos."],"find":["Find recipes","Rezepte suchen","Procurar receitas"],"wait":["Searching…","Suche läuft…","A procurar…"],"ing":["Ingredient","Zutat","Ingrediente"],"opt":["(optional)","(optional)","(opcional)"],"gluten free":["gluten free","glutenfrei","sem glúten"],"vegetarian":["vegetarian","vegetarisch","vegetariano"],"vegan":["vegan","vegan","vegano"],"dairy free":["dairy free","milchfrei","sem lacticínios"],"egg free":["egg free","eifrei","sem ovo"],"nut free":["nut free","nussfrei","sem frutos secos"],"not fried":["not fried","nicht frittiert/gebraten","sem fritos"],"need":["Enter at least one ingredient.","Bitte mindestens eine Zutat eingeben.","Introduza pelo menos um ingrediente."],"unclear":["Couldn't understand: \"{0}\". Write rules like \"no mushrooms\", or a dish type like \"main course\", separated by commas.","Nicht verstanden: „{0}“. Regeln wie „ohne Pilze“ oder eine Gerichtart wie „Hauptgericht“, durch Kommas getrennt.","Não percebi: «{0}». Escreva regras como «sem cogumelos» ou um tipo como «sobremesa», separados por vírgulas."],"conflict":["\"{0}\" conflicts with \"{1}\".","„{0}“ widerspricht „{1}“.","«{0}» entra em conflito com «{1}»."],"nokey":["Bad API key: enter your Tavily key.","Ungültiger API-Schlüssel: Tavily-Schlüssel eingeben.","Chave inválida: introduza a sua chave Tavily."],"badkey":["Bad API key. Copy it again from app.tavily.com.","Ungültiger API-Schlüssel. Bitte neu von app.tavily.com kopieren.","Chave inválida. Copie-a novamente de app.tavily.com."],"conn":["Search failed: could not reach Tavily. Check your connection or content blockers.","Suche fehlgeschlagen: Tavily nicht erreichbar. Verbindung oder Inhaltsblocker prüfen.","A pesquisa falhou: não foi possível contactar o Tavily. Verifique a ligação ou bloqueadores."],"limit":["Search failed: Tavily rate or monthly credit limit reached.","Suche fehlgeschlagen: Tavily-Limit erreicht.","A pesquisa falhou: limite do Tavily atingido."],"err":["Search failed: Tavily returned error {0}. Try again.","Suche fehlgeschlagen: Fehler {0}. Bitte erneut versuchen.","A pesquisa falhou: erro {0}. Tente novamente."],"unread":["Search failed: the recipe pages could not be read. Try again.","Suche fehlgeschlagen: Rezeptseiten nicht lesbar. Bitte erneut versuchen.","A pesquisa falhou: não foi possível ler as receitas. Tente novamente."],"nomatch":["No matching recipes. Try fewer ingredients or rules.","Keine passenden Rezepte. Weniger Zutaten oder Regeln versuchen.","Nenhuma receita encontrada. Tente menos ingredientes ou regras."],"recipes":["Recipes","Rezepte","Receitas"],"make":["Make shopping list","Einkaufsliste erstellen","Criar lista de compras"],"meta":["Time: {0}. Servings: {1}.","Zeit: {0}. Portionen: {1}.","Tempo: {0}. Porções: {1}."],"nf":["not found","nicht gefunden","não encontrado"],"missing":["Missing: {0}","Fehlt: {0}","Falta: {0}"],"all":["Has all your ingredients","Enthält alle deine Zutaten","Tem todos os seus ingredientes"],"list":["Shopping list: {0}","Einkaufsliste: {0}","Lista de compras: {0}"],"orig":["Original recipe","Originalrezept","Receita original"],"copy":["Copy list","Liste kopieren","Copiar lista"],"copied":[" Copied."," Kopiert."," Copiado."],"none":[" Nothing is checked."," Nichts ausgewählt."," Nada selecionado."],"below":[" Copy the selected text below."," Markierten Text unten kopieren."," Copie o texto selecionado abaixo."]};
+const tr=(k,...a)=>T[k][["en","de","pt"].indexOf(L)].replace(/\{(\d)\}/g,(m,i)=>a[i]);
+const label=n=>T[n]?tr(n):n;
 async function api(path,key,body){
  let res;
  try{res=await fetch("https://api.tavily.com/"+path,{method:"POST",headers:{"Content-Type":"application/json",Authorization:"Bearer "+key},body:JSON.stringify(body)})}
- catch(e){throw Error("Search failed: could not reach Tavily. Check your connection or content blockers. Safari may also be blocking requests from a local file.")}
- if(res.status===401||res.status===403)throw Error("Bad API key. Copy it again from app.tavily.com.");
- if([429,432,433].includes(res.status))throw Error("Search failed: Tavily rate or monthly credit limit reached.");
- if(!res.ok)throw Error(`Search failed: Tavily returned error ${res.status}. Try again.`);
- return res.json().catch(()=>{throw Error("Search failed: unreadable reply from Tavily.")});
+ catch(e){throw Error(tr("conn"))}
+ if(res.status===401||res.status===403)throw Error(tr("badkey"));
+ if([429,432,433].includes(res.status))throw Error(tr("limit"));
+ if(!res.ok)throw Error(tr("err",res.status));
+ return res.json().catch(()=>{throw Error(tr("unread"))});
 }
 
 const $=id=>document.getElementById(id);
 const el=(tag,text,props)=>Object.assign(document.createElement(tag),{textContent:text||""},props);
 const check=(text,checked)=>{const l=el("label","",{className:"c"}),b=el("input","",{type:"checkbox",checked});l.append(b,el("span",text));return l};
 for(let i=1;i<=5;i++)$("ings").append(el("input","",{className:"ing",placeholder:"Ingredient "+i+(i>1?" (optional)":""),ariaLabel:"Ingredient "+i}));
-Object.keys(RULES).forEach(n=>{const l=check(n,false);l.firstChild.value=n;$("boxes").append(l)});
+Object.keys(RULES).forEach(n=>{const l=check(n,false);l.firstChild.value=n;l.lastChild.dataset.t=n;$("boxes").append(l)});
+function setLang(v){
+ L=$("lang").value=v;document.documentElement.lang=v;
+ document.querySelectorAll("[data-t]").forEach(e=>e.textContent=tr(e.dataset.t));
+ document.querySelectorAll(".ing").forEach((e,i)=>e.placeholder=e.ariaLabel=`${tr("ing")} ${i+1}${i?" "+tr("opt"):""}`);
+ $("typed").placeholder=tr("ph");["results","list","msg"].forEach(i=>$(i).replaceChildren());
+}
+$("lang").onchange=e=>setLang(e.target.value);
+setLang(["de","pt"].find(l=>(navigator.language||"").startsWith(l))||"en");
 try{$("key").value=sessionStorage.getItem("tavily")||""}catch(e){}
 
 function showList(r,ings){
- const box=$("list");box.replaceChildren(el("h2","Shopping list: "+r.title),el("a","Original recipe",{href:r.url,target:"_blank",rel:"noopener"}));
+ const box=$("list");box.replaceChildren(el("h2",tr("list",r.title)),el("a",tr("orig"),{href:r.url,target:"_blank",rel:"noopener"}));
  r.items.forEach(t=>box.append(check(t,!ings.some(i=>has(t,i)))));
- const btn=el("button","Copy list"),note=el("small","");
+ const btn=el("button",tr("copy")),note=el("small","");
  btn.onclick=async()=>{
   const text=[...box.querySelectorAll("label")].filter(l=>l.firstChild.checked).map(l=>l.textContent).join("\n");
-  if(!text){note.textContent=" Nothing is checked.";return}
-  try{await navigator.clipboard.writeText(text);note.textContent=" Copied."}
-  catch(e){const a=el("textarea","",{value:text,rows:8,style:"width:100%"});box.append(a);a.select();note.textContent=" Copy the selected text below."}
+  if(!text){note.textContent=tr("none");return}
+  try{await navigator.clipboard.writeText(text);note.textContent=tr("copied")}
+  catch(e){const a=el("textarea","",{value:text,rows:8,style:"width:100%"});box.append(a);a.select();note.textContent=tr("below")}
  };
  box.append(btn,note);box.scrollIntoView();
 }
@@ -122,30 +158,30 @@ $("go").onclick=async()=>{
  const say=t=>$("msg").textContent=t;
  $("results").replaceChildren();$("list").replaceChildren();say("");
  const ings=[...document.querySelectorAll(".ing")].map(i=>i.value.trim().toLowerCase()).filter(Boolean);
- if(!ings.length)return say("Enter at least one ingredient.");
+ if(!ings.length)return say(tr("need"));
  const {rules,bad}=parseTyped($("typed").value);
- if(bad.length)return say(`Couldn't understand: "${bad.join('", "')}". Write rules like "no mushrooms" or "sesame free", separated by commas.`);
+ if(bad.length)return say(tr("unclear",bad.join(", ")));
  document.querySelectorAll("#boxes input:checked").forEach(b=>rules.push({name:b.value}));
  const clash=[...new Set(conflicts(ings,rules))];
  if(clash.length)return say(clash.join("\n"));
  const key=$("key").value.trim();
- if(!key)return say("Bad API key: enter your Tavily key.");
- $("go").disabled=true;$("go").textContent="Searching…";
+ if(!key)return say(tr("nokey"));
+ $("go").disabled=true;$("go").textContent=tr("wait");
  try{
-  const found=(await api("search",key,{query:`recipe with ${ings.join(", ")} ${rules.map(r=>r.name).join(" ")}`.slice(0,390),max_results:20})).results||[];
+  const found=(await api("search",key,{query:`${{en:"recipe with",de:"Rezept mit",pt:"receita com"}[L]} ${ings.join(", ")} ${rules.map(r=>label(r.name)).join(" ")}`.slice(0,390),max_results:20})).results||[];
   try{sessionStorage.setItem("tavily",key)}catch(e){}
-  if(!found.length)return say("No matching recipes. Try fewer ingredients.");
+  if(!found.length)return say(tr("nomatch"));
   const pages=(await api("extract",key,{urls:found.map(f=>f.url),format:"markdown"})).results||[];
-  if(!pages.length)return say("Search failed: none of the recipe pages could be read. Try again.");
+  if(!pages.length)return say(tr("unread"));
   const best=rank(found,pages,ings,rules);
-  if(!best.length)return say("No matching recipes. Every page either broke a rule, had none of your ingredients, or had no readable ingredient list.");
-  $("results").append(el("h2","Recipes"));
+  if(!best.length)return say(tr("nomatch"));
+  $("results").append(el("h2",tr("recipes")));
   best.forEach(r=>{
-   const a=el("article"),b=el("button","Make shopping list");b.onclick=()=>showList(r,ings);
-   a.append(el("h3",r.title),el("p",`Time: ${r.time}. Servings: ${r.servings}.`),el("p",r.missing.length?"Missing: "+r.missing.join(", "):"Has all your ingredients"),el("a",r.url,{href:r.url,target:"_blank",rel:"noopener"}),el("p"),b);
+   const a=el("article"),b=el("button",tr("make"));b.onclick=()=>showList(r,ings);
+   a.append(el("h3",r.title),el("p",tr("meta",r.time||tr("nf"),r.servings||tr("nf"))),el("p",r.missing.length?tr("missing",r.missing.join(", ")):tr("all")),el("a",r.url,{href:r.url,target:"_blank",rel:"noopener"}),el("p"),b);
    $("results").append(a);
   });
  }catch(e){say(e.message)}
- finally{$("go").disabled=false;$("go").textContent="Find recipes"}
+ finally{$("go").disabled=false;$("go").textContent=tr("find")}
 };
 </script></body></html>
